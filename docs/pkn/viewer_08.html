@@ -1,0 +1,135 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>08 · 停泵闭合与导流能力</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f5f3;color:#133947;font:14px/1.6 "Microsoft YaHei",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{width:min(1200px,96%);margin:16px auto}header,nav,.bar,.buttons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.bar{justify-content:space-between}
+h1{font-size:23px;margin:0}h1 span{font:700 23px Georgia;color:#08786e}
+p,small{color:#536f78;font-size:13px}p{margin:6px 0}button,select{background:#e0edeb;color:#194657;cursor:pointer;border:0;font:inherit;border-radius:6px;padding:7px 12px}
+button:hover{outline:1px solid #08867c}nav{background:#153d4a;color:white;padding:11px;border-radius:10px;margin-top:10px}nav button,select{background:#315a65;color:white}#play,.on{background:#00786d;color:white}
+input{flex:1;min-width:100px;accent-color:#32b59e}section{border-radius:10px;border:1px solid #dbe4e4;background:white;min-width:0;padding:12px 16px}
+.grid,.pair,.cards{display:grid;gap:10px;margin:10px 0;grid-template-columns:1fr 1fr}.pair{grid-template-columns:1.8fr 1fr}.cards{grid-template-columns:repeat(4,1fr)}
+.cards section{padding:9px 15px}strong{font-size:23px;display:block}b{font-size:15px}canvas{display:block;width:100%;height:185px}
+#map{cursor:crosshair}#gap{height:140px}i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px}
+#note{color:#9a4d1b}#mode{margin:9px 0}#clock{min-width:105px}.key{font-size:13px}
+@media(max-width:800px){.pair,.grid{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:1fr 1fr}nav{gap:6px}input{order:8;flex-basis:100%}strong{font-size:19px}section{padding:10px}header h1{font-size:20px}}
+</style>
+<main>
+<header><h1><span>PKN / 08</span>　停泵闭合与支撑层导流能力</h1><button id="csv">导出当前对比表</button></header>
+<p>0–10 分钟沿用前课流场，随后固定裂缝长度，按给定压降曲线计算准静态闭合。压实、破碎和嵌入为未标定的示例。</p>
+<nav><button id="play">▶ 播放</button><button id="zero">停泵时</button><button id="touch">跳至接触</button><button id="end">6 小时</button><b id="clock"></b><input type="range" min="0" step="1" id="seek" aria-label="停泵后时间"><select id="speed" aria-label="播放速率"><option>2</option><option selected>8</option><option>20</option></select><span>帧/秒</span></nav>
+<div id="mode" class="bar"><div class="buttons" id="cases"></div><div class="buttons"><button id="lab">等铺砂量 · 4 kg/m²</button><button id="field">沿缝选点对比</button></div></div>
+<div class="cards" id="cards"></div>
+<div class="pair">
+<section><div class="bar"><b>单翼俯视 · 高度平均开度</b><small>点击曲线选位置 · 纵向放大</small></div><canvas id="map"></canvas><small id="site"></small></section>
+<section><div class="bar"><b id="loc"></b><span id="state"></span></div><canvas id="gap"></canvas><small id="material"></small></section>
+</div>
+<section class="bar"><b id="label"></b><span id="legend" class="buttons key"></span></section>
+<div class="grid">
+<section><b>平均缝宽 · mm</b><canvas id="width"></canvas></section>
+<section><b>支撑层导流能力 · mD·ft</b><canvas id="fc"></canvas></section>
+</div>
+<p id="note"></p><p>时间轴分段采样，前 10 分钟每 10 秒一帧，10–40 分钟每 15 秒一帧，此后每 2 分钟一帧。导流曲线从砂层承载时开始，未计开放流道。局部剖面里的圆粒只标示接触状态与粒径，不表示实际颗粒排列。</p>
+</main><script>
+const d=/*DATA*/null, $=k=>document.getElementById(k),colors=['#067f77','#cf6828','#6953ab'],names=['细砂 0.20 mm','粗砂 0.60 mm','混合砂 1:1'];
+let idx=1,lab=true,cell=24,j=0,timer=0;
+const split=d.early.length-1, times=d.early.slice(0,-1).map(a=>a[0]).concat(d.times), last=times.length-1;
+$('seek').max=last;
+for(let k=0;k<3;k++){
+ const btn=document.createElement('button');btn.textContent=names[k];btn.onclick=()=>{idx=k;show(j)};$('cases').append(btn);
+ $('legend').innerHTML+='<span><i style="background:'+colors[k]+'"></i>'+names[k]+'</span>'
+}
+for(const key of ['缝内压力 · MPa','砂层接触应力 · MPa','缝宽 · mm','支撑层导流 · mD·ft'])$('cards').innerHTML+='<section><small>'+key+'</small><strong></strong></section>';
+function canvas(id){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,k=devicePixelRatio||1;el.width=w*k;el.height=h*k;
+ const c=el.getContext('2d');c.scale(k,k);c.font='12px Microsoft YaHei,sans-serif';
+ function line(x,y,u,v,col='#dbe6e6',size=1){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=col;c.lineWidth=size;c.stroke()}
+ function text(s,x,y,a='center',col='#49646e'){c.fillStyle=col;c.textAlign=a;c.fillText(s,x,y)}
+ return {c,w,h,line,text}
+}
+function get(k,q){
+ const r=lab?d.lab[k]:d.cases[k],a=lab?0:cell,o=q-split;
+ if(o<0){
+  let w=d.early[q][2][a];return {p:w==null?null:d.sig+d.K*w,w,s:0,contact:false}
+ }
+ let p=d.res+(d.sig+d.K*d.early[split][2][a]-d.res)*Math.exp(-(times[q]-10)/d.tau);
+ let val={p,contact:r.m[a]>0&&p<=d.sig+d.K*r.m[a]/1.59};
+ for(let key of ['w','fc','s','embed','d','frac','phi','perm'])val[key]=r[key][o][a];
+ return val
+}
+function drawMap(){
+ let {c,w,h,line,text}=canvas('map'),r=d.cases[idx],o=j-split,W=o<0?d.early[j][2]:r.w[o],X=x=>34+x*(w-58)/800,mid=h/2-7;
+ for(let a=0;a<=800;a+=200){line(X(a),12,X(a),h-24);text(a+(a===800?' m':''),X(a),h-5)}
+ line(34,mid,w-24,mid,'#9bacae');
+ W.forEach((v,k)=>{
+   let contact=o>=0&&r.s[o][k]>0;
+   c.fillStyle=contact?(r.sparse[k]?'#afbac3':colors[idx]):'#83c9d3';
+   c.fillRect(X(k*5),mid-10*v,X(5)-34+.3,20*v)
+ });
+ let xp=X((cell+.5)*d.dx);
+ line(xp,17,xp,h-24,'#183c4e',1.8);text((cell+.5)*5+' m',xp,12,cell<10?'left':cell>132?'right':'center');
+ let l=o<0?d.early[j][1]:d.early[split][1];line(X(l),mid-6,X(l),mid+6,'#1b5560',2);
+ $('site').textContent='半长 '+l.toFixed(1)+' m　浅蓝为未接触，彩色为砂层承载，灰色为不足一层的等效值。'
+}
+function cross(a,m){
+ let {w,h,c,text,line}=canvas('gap'),mid=h/2,scale=16,z=(a.w||0)*scale/2,layer=m/1.59*scale;
+ c.fillStyle='#d8e5e6';c.fillRect(0,0,w,mid-z);c.fillRect(0,mid+z,w,mid-z);
+ c.fillStyle='#e6f7fa';c.fillRect(0,mid-z,w,2*z);
+ line(0,mid-z,w,mid-z,'#627e80',1.5);line(0,mid+z,w,mid+z,'#627e80',1.5);
+ if(j>=split&&m>0){
+ let thick=a.contact?2*z+a.embed*scale:layer,diam=[.2,.6,.3][idx]*scale;
+ let n=Math.max(1,Math.round(thick/diam));
+ c.save();c.beginPath();c.rect(0,mid-thick/2,w,thick);c.clip();
+ c.fillStyle=colors[idx];
+ for(let l=0;l<n;l++)for(let x=(l%2)*diam/2;x<w;x+=diam){
+ c.beginPath();c.arc(x,mid-thick/2+(l+.5)*thick/n,diam*.45,0,Math.PI*2);c.fill()}
+ c.restore()
+ }
+ text('岩壁',w/2,13);text('岩壁',w/2,h-4)
+}
+function chart(id,key){
+ let {w,h,c,text,line}=canvas(id),Ymax=0;
+ for(let k=0;k<3;k++)for(let q=0;q<=last;q++)Ymax=Math.max(Ymax,get(k,q)[key]||0);
+ Ymax=Math.max(1,Math.ceil(Ymax*1.08));
+ let X=t=>44+(w-65)*Math.sqrt(t/360),Y=v=>h-25-(h-40)*v/Ymax;
+ for(let t of (w<410?[0,15,90,360]:[0,10,40,90,180,360])){line(X(t),12,X(t),h-25);text(t+(t===360?'分':''),X(t),h-5)}
+ for(let i=0;i<=4;i++){let v=Ymax*i/4;line(44,Y(v),w-21,Y(v));text(+v.toFixed(2),39,Y(v)+4,'right')}
+ for(let k of [0,1,2].filter(k=>k!==idx).concat(idx)){
+  c.beginPath();let point=null;
+  for(let q=0;q<=j;q++){
+   let a=get(k,q);if(a[key]==null||(key==='fc'&&!a.contact))continue;
+   point=[X(times[q]),Y(a[key])];c.lineTo(...point)
+  }
+  c.strokeStyle=colors[k];c.lineWidth=k===idx?2.8:1.6;c.stroke();
+  if(point){c.fillStyle=colors[k];c.beginPath();c.arc(...point,3,0,Math.PI*2);c.fill()}
+ }
+ line(X(times[j]),12,X(times[j]),h-25,'#577582')
+}
+function show(q){
+ j=Math.max(0,Math.min(last,q));$('seek').value=j;
+ let a=get(idx,j),r=lab?d.lab[idx]:d.cases[idx],i=lab?0:cell,m=r.m[i];
+ $('clock').textContent='停泵 '+Math.floor(times[j])+' 分 '+Math.round(times[j]*60%60)+' 秒';
+ $('lab').classList.toggle('on',lab);$('field').classList.toggle('on',!lab);
+ [...$('cases').children].forEach((b,k)=>b.classList.toggle('on',k===idx));
+ [...$('cards').querySelectorAll('strong')].forEach((s,k)=>s.textContent=[a.p?.toFixed(2),a.s.toFixed(2),a.w?.toFixed(3),a.contact?a.fc.toFixed(2):'—'][k]??'—');
+ $('state').textContent=a.w==null?'前缘未到':a.contact?'砂层承载':a.w===0?'裸壁闭合':'开放';
+ $('loc').textContent=lab?'等铺砂量试件':'选点 '+(cell+.5)*5+' m';
+ $('material').textContent=a.contact?'孔隙度 '+(100*a.phi).toFixed(1)+'%　破碎 '+(100*a.frac).toFixed(1)+'%　双壁嵌入 '+a.embed.toFixed(3)+' mm　渗透率 '+(a.perm/1000).toFixed(2)+' D':'尚无承载砂层的导流读数';
+ $('label').textContent=(lab?'等铺砂量试件 · 共用入口压力':'同一位置 · 各用实际分布估计')+'　横轴按时间平方根展开';
+ $('note').textContent=(lab?'上方单翼图始终显示第七课分布，卡片与曲线使用等铺砂量试件。':'停泵 10 分钟后，假定悬浮砂原地被捕获。')+' 所选铺砂量 '+m.toFixed(3)+' kg/m²。'+(r.sparse[i]?'不足一层颗粒，均匀砂层近似不可靠。':'');
+ drawMap();cross(a,m);chart('width','w');chart('fc','fc');
+ if(j===last)pause()
+}
+function pause(){clearInterval(timer);timer=0;$('play').textContent='▶ 播放'}
+function play(){if(j===last)show(0);timer=setInterval(()=>show(j+1),1000/Number($('speed').value));$('play').textContent='Ⅱ 暂停'}
+$('play').onclick=()=>timer?pause():play();$('zero').onclick=()=>{pause();show(0)};$('end').onclick=()=>{pause();show(last)};
+$('touch').onclick=()=>{pause();const k=times.findIndex((_,q)=>get(idx,q).contact);show(k<0?last:k)};
+$('seek').oninput=e=>{pause();show(+e.target.value)};$('speed').onchange=()=>{if(timer){pause();play()}};
+$('lab').onclick=()=>{lab=true;show(j)};$('field').onclick=()=>{lab=false;show(j)};
+$('map').onclick=e=>{cell=Math.max(0,Math.min(d.cases[0].m.length-1,Math.floor((e.offsetX-34)*160/($('map').clientWidth-58))));lab=false;show(j)};
+$('csv').onclick=()=>{
+ let rows=['minute,size_id,p_MPa,s_MPa,w_mm,porosity,crushed,embed_mm,k_mD,Fc_mDft'];
+ for(let q=0;q<=last;q++)for(let k=0;k<3;k++){let a=get(k,q);rows.push([times[q],k,a.p,a.s,a.w,...(a.contact?[a.phi,a.frac,a.embed,a.perm,a.fc]:[null,null,null,null,null])].join(','))}
+ let l=document.createElement('a');l.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));l.download='closure_'+(lab?'lab':(cell+.5)*5+'m')+'.csv';l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)
+};
+window.onresize=()=>show(j);show(last)
+</script></html>

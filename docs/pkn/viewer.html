@@ -1,0 +1,131 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PKN · 裂缝扩展实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f5;color:#153447;font:14px/1.55 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1200px,95%);margin:22px auto}header,.controls,.bar,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}h1{font-size:24px;letter-spacing:1px;margin:0}h1 span{font:700 22px Georgia;color:#028278;margin-right:12px}p{margin:6px 0;color:#577080}
+section,.card{background:white;border:1px solid #dae4e7;border-radius:12px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.card{padding:12px 18px}strong{font-size:29px;line-height:1.45}small{color:#597583;font-size:13px}
+button,select{font:inherit;cursor:pointer;background:white;border:1px solid #c8d7da;border-radius:7px;padding:7px 12px;color:inherit}
+button:hover{border-color:#09877e}#play{background:#006f69;color:white;border:0;min-width:88px}
+.controls{background:#143447;color:white;padding:12px 16px;border-radius:10px;margin-top:12px}
+.controls button,.controls select{color:white;background:#274c60;border:0}
+input{accent-color:#13b5a5;min-width:100px;flex:1;cursor:pointer}
+canvas{width:100%;height:170px;display:block}#map,#ellipse{height:214px}#map{cursor:crosshair}
+.views{display:grid;grid-template-columns:2.25fr 1fr;gap:12px}section{min-width:0}
+b{font-size:15px}.bar small{font-size:12px}#info{padding:8px 2px;line-height:1.9}
+@media(max-width:790px){.views,.grid:not(#cards){grid-template-columns:1fr}.card{padding:9px}.grid{gap:6px}strong{font-size:20px}small,.card{font-size:12px}section{padding:10px}.controls{gap:7px}input{flex-basis:100%;order:5}h1{font-size:21px}}
+</style><main>
+<header><h1><span>PKN</span>裂缝扩展实验室</h1><div class="row"><select id="scenario" aria-label="泵注方案"></select><button id="csv">导出时序 CSV</button></div></header>
+<p id="params"></p>
+<div class="controls"><button id="play">▶ 播放</button><button id="prev">−1 s</button><button id="next">+1 s</button>
+<output id="time"></output><input id="seek" aria-label="模拟时间" type="range" min="0" step="1">
+<select id="speed" aria-label="播放速度"><option>1×</option><option>5×</option><option selected>10×</option><option>20×</option></select><button id="reset">回到起点</button></div>
+<div id="cards" class="grid"></div>
+<div class="views">
+<section><div class="bar"><b>双翼俯视 · X–Y</b><small>点击选截面　纵向开度已放大</small></div><canvas id="map"></canvas><div class="bar"><small id="mass"></small><small id="rate"></small></div></section>
+<section><div class="bar"><b>沿 X 轴看 · Y–Z</b><small id="pos"></small></div><canvas id="ellipse"></canvas><small id="local"></small></section>
+</div>
+<div class="grid" id="history"></div>
+<section id="info"></section>
+<p>教学假设　双翼对称、定高、均质线弹性、牛顿流体，无滤失、无韧度阻力、无井筒储集。压力为缝内压力，未计算井筒与射孔压降。初期短缝和停泵后的闭合过程超出本模型的可靠范围。</p>
+</main><script>
+const data=/*DATA*/null;
+const $=id=>document.getElementById(id), m=data.model, dx=m.dx, H=m.height;
+const colors=['#007a76','#3266ba','#c3592b'], labels=['单翼半长 L · m','入口中心全宽 · mm','入口净压力 · MPa'], keys=['L','width','net'];
+let frames,index=0,slice=0,timer=0;
+const all=Object.values(data.cases).flatMap(c=>c.frames), maxima=keys.map(k=>Math.max(.01,...all.map(r=>r[k]||0))*1.1);
+const X=Math.ceil(maxima[0]/10)*10,W=maxima[1];
+$('params').textContent='缝高 '+H+' m　杨氏模量 '+m.young/1e9+' GPa　泊松比 '+m.poisson+'　黏度 '+m.viscosity*1000+' mPa·s　闭合应力 '+m.stress/1e6+' MPa　网格 '+dx+' m';
+for(const name of Object.keys(data.cases))$('scenario').add(new Option(name,name));
+keys.forEach((k,i)=>{
+ $('cards').innerHTML+='<div class="card">'+labels[i]+'<br><strong style="color:'+colors[i]+'" id="v'+i+'"></strong><br><small id="s'+i+'"></small></div>';
+ $('history').innerHTML+='<section><b style="color:'+colors[i]+'">'+labels[i]+'</b><canvas id="'+k+'"></canvas></section>';
+});
+function canvas(id){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio||1;
+ el.width=w*d;el.height=h*d;
+ const c=el.getContext('2d');c.scale(d,d);c.font='12px Microsoft YaHei, sans-serif';
+ function line(x,y,u,v,color='#dbe5e9',lw=1){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=lw;c.stroke()}
+ function label(s,x,y,a='center'){c.textAlign=a;c.fillStyle='#506876';c.fillText(s,x,y)}
+ return {c,w,h,line,label};
+}
+function chart(k,i){
+ const {c,w,h,line,label}=canvas(k),a=40,b=w-16,base=h-28,top=18;
+ const x=j=>a+(b-a)*j/(frames.length-1),y=v=>base-(base-top)*v/maxima[i];
+ for(let j=0;j<=4;j++){
+   const v=maxima[i]*j/4;line(a,y(v),b,y(v));label(v.toFixed(i?1:0),a-6,y(v)+4,'right');
+   let t=Math.round((frames.length-1)*j/4);label(t+(j===4?' s':''),x(t),base+19);
+ }
+ for(let j=1;j<=index;j++){
+   let u=frames[j-1][k],v=frames[j][k];
+   if(u!=null&&v!=null)line(x(j-1),y(u),x(j),y(v),colors[i],2.2);
+ }
+ line(x(index),top,x(index),base,'#8ca7b1');
+ if(frames[index][k]!=null){c.beginPath();c.arc(x(index),y(frames[index][k]),4,0,7);c.fillStyle=colors[i];c.fill()}
+}
+function plan(f){
+ const {c,w,h,line,label}=canvas('map'),mid=h/2, px=x=>w/2+x*(w-56)/(2*X),py=y=>mid-y*158/W;
+ for(let i=-2;i<=2;i++){
+   const x=X*i/2;line(px(x),24,px(x),h-30);label(x+(i==2?' m':''),px(x),h-9);
+ }
+ line(12,mid,w-12,mid);label('井筒',w/2,16);
+ for(const sign of [-1,1]){
+   c.beginPath();c.moveTo(px(0),py(f.width/2));
+   f.profile.forEach((v,i)=>c.lineTo(px(sign*(i+.5)*dx),py(v/2)));
+   c.lineTo(px(sign*f.L),mid);
+   for(let j=f.profile.length-1;j>=0;j--)c.lineTo(px(sign*(j+.5)*dx),py(-f.profile[j]/2));
+   c.lineTo(px(0),py(-f.width/2));c.closePath();
+   const grad=c.createLinearGradient(w/2,0,px(sign*X),0);grad.addColorStop(0,'#209d9f');grad.addColorStop(1,'#a9e4d8');
+   c.fillStyle=grad;c.fill();c.strokeStyle='#007777';c.lineWidth=1.5;c.stroke();
+ }
+ line(px(0),23,px(0),h-30,'#163449',4);
+ line(px(slice),25,px(slice),h-31,'#ed862d',2);
+}
+function cross(f){
+ const {c,w,h,line,label}=canvas('ellipse'),v=f.profile[Math.floor(Math.abs(slice)/dx)]||0;
+ const a=w/2,b=h/2,r=(w-95)*.43*v/W;
+ line(25,b,w-25,b);line(a,20,a,h-20);
+ if(v){
+   c.beginPath();c.ellipse(a,b,r,80,0,0,Math.PI*2);c.fillStyle='#c3ede8';c.fill();c.lineWidth=2;c.strokeStyle=colors[0];c.stroke();
+   line(a-r,b,a+r,b,colors[1],2.5);label(v.toFixed(2)+' mm',a,b-9);
+ }else label('尚未张开',a,b-10);
+ label('+'+H/2+' m',a,17);label('−'+H/2+' m',a,h-6);label('Y',w-15,b+4);
+ $('pos').textContent='X = '+slice.toFixed(2)+' m';
+ $('local').textContent=v?'截面平均宽度 '+(v*Math.PI/4).toFixed(2)+' mm　净压 '+(v*m.young/(1-m.poisson**2)/(2*H*1e9)).toFixed(2)+' MPa':'此处无缝内压力读数';
+}
+function show(j){
+ index=Math.max(0,Math.min(frames.length-1,j));let f=frames[index];
+ $('time').textContent=f.t+' / '+(frames.length-1)+' s';$('seek').value=index;
+ keys.forEach((k,i)=>{$('v'+i).textContent=f[k]==null?'—':f[k].toFixed(i?3:1);chart(k,i)});
+ $('s0').textContent='双翼全长 '+(2*f.L).toFixed(1)+' m';
+ $('s1').textContent='高度平均 '+f.mean.toFixed(3)+' mm';
+ $('s2').textContent='缝内压力 '+(f.pressure==null?'—':f.pressure.toFixed(3)+' MPa');
+ $('mass').textContent='累计泵入 '+f.injected.toFixed(3)+' m³　双翼缝容 '+f.volume.toFixed(3)+' m³';
+ $('rate').textContent='总排量 '+f.rate+' m³/min';
+ plan(f);cross(f);
+ if(index===frames.length-1)pause();
+}
+function pause(){clearInterval(timer);timer=0;$('play').textContent='▶ 播放'}
+function play(){if(index===frames.length-1)show(0);$('play').textContent='Ⅱ 暂停';timer=setInterval(()=>show(index+1),1000/parseInt($('speed').value))}
+function change(){
+ pause();let s=data.cases[$('scenario').value];frames=s.frames;slice=0;
+ $('seek').max=frames.length-1;
+ let start=0;const stages=s.schedule.map(([end,q])=>{let text=start+'–'+end+' s　'+q+' m³/min';start=end;return text});
+ $('info').textContent='泵注表　'+stages.join('　 /　 ')+'。切换时刻显示刚结束的一秒。半长以开度超过最大值 1% 的单元计数，入口取首格，橙线标记当前截面。';
+ show(Math.min(index,frames.length-1));
+}
+$('scenario').onchange=change;
+$('play').onclick=()=>timer?pause():play();
+$('speed').onchange=()=>{if(timer){pause();play()}};
+$('prev').onclick=()=>{pause();show(index-1)};$('next').onclick=()=>{pause();show(index+1)};
+$('reset').onclick=()=>{pause();slice=0;show(0)};
+$('seek').oninput=e=>{pause();show(+e.target.value)};
+$('map').onclick=e=>{let w=$('map').clientWidth;slice=Math.round((e.offsetX-w/2)*2*X/(w-56)/dx)*dx;slice=Math.min(X,Math.max(-X,slice));show(index)};
+$('csv').onclick=()=>{
+ const rows=['time_s,rate_m3_min,half_length_m,total_length_m,mean_mm,center_mm,net_MPa,fluid_MPa,injected_m3,volume_m3',...frames.map(f=>[f.t,f.rate,f.L,2*f.L,f.mean,f.width,f.net,f.pressure,f.injected,f.volume].join(','))];
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='PKN-'+$('scenario').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+window.onresize=()=>show(index);index=120;change();
+</script></html>

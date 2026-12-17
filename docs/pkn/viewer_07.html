@@ -1,0 +1,109 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>07 · 支撑剂运移与铺置</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f5f3;color:#153b47;font:14px/1.6 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;margin:0}main{width:min(1180px,96%);margin:18px auto}header,.bar,nav,.tabs,.legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,.bar{justify-content:space-between}
+h1{font-size:23px;margin:0}h1 span{font:700 24px Georgia;color:#04766d}
+p,small{color:#526f76;font-size:13px}p{margin:6px 0}button,select{font:inherit;background:#ddefeb;color:#184453;border:0;border-radius:6px;padding:6px 13px;cursor:pointer}button:hover{outline:1px solid #098673}.tabs{margin:10px 0}.tabs button{flex:auto}.active,#play{background:#08786e;color:white}nav{padding:11px 14px;background:#153c4a;color:white;border-radius:10px}nav button,select{background:#315a67;color:white}
+input{flex:1;min-width:100px;accent-color:#2bb7aa}section{background:white;border:1px solid #d9e5e5;border-radius:10px;min-width:0;padding:12px 16px}article{display:grid;grid-template-columns:2.2fr 1fr;gap:10px;margin:10px 0}canvas{width:100%;height:158px;display:block}#profile{height:267px;cursor:crosshair}#msg{margin-top:10px;border-left:4px solid #078078;padding:9px 14px}i{display:inline-block;height:11px;width:11px;border-radius:3px;margin-right:5px}.fine{background:#07948c}.coarse{background:#e0892e}table{border-collapse:collapse;width:100%;margin:7px 0}td,th{text-align:right;padding:6px 0;border-bottom:1px solid #e4ebec}td:first-child,th:first-child{text-align:left}b{font-size:15px}strong{font-size:20px}#probe{font-size:13px}#event{color:#b14929}
+@media(max-width:820px){article{grid-template-columns:minmax(0,1fr)}input{flex-basis:100%;order:10}nav,.tabs{gap:6px}h1{font-size:19px}section{padding:9px}.bar{gap:2px}nav button{padding:5px 9px}#profile{height:300px}}
+</style><main>
+<header><h1><span>PKN / 07</span>　支撑剂运移与铺置</h1><button id="csv">导出当前剖面 CSV</button></header>
+<p>单翼剖面 · 双翼质量　　液流采用第六课结果，颗粒单向耦合　　混合砂按质量各占 50%</p>
+<div class="tabs" id="tabs"></div>
+<nav><button id="play">▶ 播放</button><button id="start">从头</button><button id="sand">开始加砂</button><button id="prev">− 帧</button><button id="next">+ 帧</button><b id="clock"></b><input id="seek" type="range" min="0" step="1" aria-label="时间帧"><select id="speed" aria-label="速度"><option>1×</option><option>5×</option><option selected>30×</option><option>60×</option><option>120×</option></select></nav>
+<section class="bar" id="msg"><b id="stage"></b><span id="event"></span></section>
+<section style="margin-top:10px"><div class="bar"><b>裂缝侧视 · X–Z</b><small>上部颜色越深，悬浮砂越浓。底部实色为砂床，按实际高度比例绘制。</small></div><canvas id="side" style="height:132px"></canvas></section>
+<article><section>
+<div class="bar"><b>沿缝悬浮砂浓度 · kg/m³</b><div class="legend"><span><i class="fine"></i>细砂 0.20 mm</span><span><i class="coarse"></i>粗砂 0.60 mm</span></div></div>
+<canvas id="profile"></canvas><div id="probe"></div>
+</section>
+<section><b>双翼砂量 · kg</b><table><thead><tr><th>状态</th><th>细砂</th><th>粗砂</th><th>合计</th></tr></thead><tbody id="mass"></tbody></table><p id="summary"></p><p id="info"></p></section></article>
+<article><section><div class="bar"><b>砂床铺置强度 · kg/m²</b><small>床内砂质量 ÷ 单翼投影面积</small></div><canvas id="bed"></canvas></section>
+<section><b>双翼床内砂量 · kg</b><canvas id="history"></canvas></section></article>
+<p>点击上图选定岩壁位置。颜色按粒径堆叠，浓度为悬浮砂质量除以开放通道体积。床高由椭圆面积反算，垂直放大。X90 指 90% 在缝砂量所在范围的上界估计。窄缝演示达到截留容量后停止，不外推堵后压力。</p>
+</main><script>
+const d=/*DATA*/null, $=k=>document.getElementById(k), names=Object.keys(d.cases), colors=['#07948c','#e0892e'];
+let idx=2,frames,j=0,pos=120,timer, xmax=0,peak=0,high=0,bedmax=0,summax=0;
+const sum=a=>a[0]+a[1], fmt=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0')+(n%1?'.5':'');
+for(const item of Object.values(d.cases))for(let r of item.frames){
+ xmax=Math.max(xmax,r.L);summax=Math.max(summax,sum(r.m[2]));high=Math.max(high,...r.h);
+ r.h.forEach((_,i)=>{peak=Math.max(peak,r.c[0][i]+r.c[1][i]);bedmax=Math.max(bedmax,r.b[0][i]+r.b[1][i])})
+}
+xmax=100*Math.ceil(xmax/100);peak=Math.ceil(peak/100)*100;high=Math.ceil(high*2)/2;bedmax=Math.ceil(bedmax*2)/2;
+names.forEach((name,i)=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>select(i,frames[j].t);$('tabs').append(b)});
+function canvas(id){
+ let el=$(id),w=el.clientWidth,h=el.clientHeight,ratio=devicePixelRatio||1;
+ el.width=w*ratio;el.height=h*ratio;
+ let c=el.getContext('2d');c.scale(ratio,ratio);c.font='12px Microsoft YaHei,sans-serif';
+ function line(x,y,u,v,col='#dbe7e8',lw=1){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=col;c.lineWidth=lw;c.stroke()}
+ function txt(s,x,y,a='center',color='#496774'){c.fillStyle=color;c.textAlign=a;c.fillText(s,x,y)}
+ return {c,w,h,line,txt};
+}
+function draw(id,r){
+ const {c,w,h,line,txt}=canvas(id),big=id==='profile',X=a=>42+(w-66)*a/xmax;
+ function bands(arr,top,base,max){
+   for(let l=0;l<=2;l++){let y=base-(base-top)*l/2;line(42,y,w-24,y);txt(+((max*l/2).toFixed(2)),36,y+4,'right')}
+   for(let k=0;k<r.h.length;k++){
+     let y=base;
+     arr.forEach((a,i)=>{let z=a[k]*(base-top)/max;c.fillStyle=colors[i];if(z>0)c.fillRect(X(k*d.dx),y-z,X(d.dx)-42+.3,z);y-=z})
+   }
+ }
+ for(let l=0;l<=4;l++){let x=X(l*xmax/4);line(x,16,x,h-26);txt(l*xmax/4+(l===4?' m':''),x,h-6)}
+ if(big){
+   bands(r.c,20,h*.44,peak);txt('等效砂床高度 · m',42,h*.56,'left');
+   bands([r.h.map((a,k)=>a*r.b[0][k]/(r.b[0][k]+r.b[1][k]||1)),r.h.map((a,k)=>a*r.b[1][k]/(r.b[0][k]+r.b[1][k]||1))],h*.63,h-26,high);
+ }else bands(r.b,16,h-26,bedmax);
+ line(X(r.L),16,X(r.L),h-26,'#143849',1.8);txt('裂尖 '+r.L.toFixed(0)+' m',X(r.L),12,r.L>xmax*.7?'right':'left');
+ c.setLineDash([4,3]);line(X(pos),18,X(pos),h-26,'#474f75',1.4);c.setLineDash([]);
+ if(idx===3){line(X(120),18,X(120),h-26,'#bd4b32',2);txt('窄缝',X(120)+3,33,'left','#bd4b32')}
+}
+function side(r){
+ const {c,w,h,line,txt}=canvas('side'),X=x=>42+(w-66)*x/xmax;
+ c.fillStyle='#edf3f5';c.fillRect(42,9,X(r.L)-42,99);
+ for(let i=0;i<r.h.length;i++){
+  let x=X(i*d.dx),wide=X(d.dx)-42+.25,bed=99*r.h[i]/20,tot=r.c[0][i]+r.c[1][i],p=tot?r.c[1][i]/tot:0;
+  c.fillStyle='rgba('+Math.round(7+217*p)+','+Math.round(148-11*p)+','+Math.round(140-94*p)+','+Math.min(.88,tot/340)+')';
+  c.fillRect(x,9,wide,99-bed);
+  const q=r.b[0][i]+r.b[1][i],part=q?bed*r.b[0][i]/q:0;
+  c.fillStyle=colors[0];c.fillRect(x,108-bed,wide,part);
+  c.fillStyle=colors[1];c.fillRect(x,108-bed+part,wide,bed-part);
+ }
+ for(let i=0;i<3;i++){let y=9+49.5*i;txt((20-i*10)+' m',36,y+4,'right');line(42,y,X(r.L),y,'#536d7a55')}
+ for(let a=0;a<=4;a++)txt(xmax*a/4+(a===4?' m':''),X(xmax*a/4),127);
+ line(X(r.L),9,X(r.L),108,'#234958',2);
+ if(idx===3){line(X(120),9,X(120),108,'#b34228',3);if(r.m[3][1]>0)txt('截留 '+r.m[3][1].toFixed(1)+' kg',X(120)+5,23,'left','#8c2c0f')}
+}
+function show(k){
+ j=Math.max(0,Math.min(k,frames.length-1));let r=frames[j],st=d.stages[r.stage],cs=d.cases[names[idx]];
+ $('clock').textContent=fmt(r.t)+' / '+fmt(frames.at(-1).t);$('seek').value=j;
+ $('stage').textContent=st.name+'　'+st.q+' m³/min　'+d.sand[r.stage]+' kg/m³　单翼半长 '+r.L.toFixed(1)+' m';
+ $('event').textContent=cs.plug&&r.t>=cs.plug?'达到砂堵阈值，停止计算':cs.bridge&&r.t>=cs.bridge?'架桥截留中 · 首次 '+fmt(cs.bridge):idx===3?'120 m 处设置 1.2 mm 窄缝':'当前未触发架桥';
+ side(r);draw('profile',r);draw('bed',r);
+ let cell=Math.floor(pos/d.dx);
+ $('probe').textContent='选点 '+pos.toFixed(1)+' m　'+(cell<r.h.length?'细砂 '+r.c[0][cell].toFixed(1)+' · 粗砂 '+r.c[1][cell].toFixed(1)+' kg/m³　床高 '+r.h[cell].toFixed(3)+' m　平均缝宽 '+r.width[cell].toFixed(2)+' mm':'此处尚无完整网格');
+ $('mass').innerHTML=r.m.map((a,i)=>'<tr><td>'+['累计注入','悬浮','砂床','架桥截留'][i]+'</td>'+[...a,sum(a)].map(x=>'<td>'+x.toFixed(1)+'</td>').join('')+'</tr>').join('');
+ $('summary').textContent='最高砂床 '+Math.max(0,...r.h).toFixed(2)+' m　X90 '+r.x90+' m';
+ $('info').textContent=idx===3?'窄缝只影响颗粒通过。上游积砂达到设定的 0.5 m 长喉道容量时触发砂堵。':'各格沿高度混匀。粒子随流体向前输送并沉降，已铺置的砂不再冲起。';
+ const {w,h,line,txt}=canvas('history'),X=t=>44+(w-68)*t/frames.at(-1).t,Y=y=>h-24-(h-38)*y/summax;
+ for(let a=0;a<=2;a++){let y=summax*a/2;line(44,Y(y),w-24,Y(y));txt(Math.round(y),39,Y(y)+4,'right');let t=frames.at(-1).t*a/2;txt(fmt(t),X(t),h-4)}
+ for(let a=1;a<=j;a++)for(let z=0;z<2;z++){let l=frames[a-1],s=frames[a];line(X(l.t),Y(l.m[2][z]),X(s.t),Y(s.m[2][z]),colors[z],2.3)}
+ line(X(r.t),10,X(r.t),h-24,'#214058');
+ if(j===frames.length-1)pause()
+}
+function select(i,t){pause();idx=i;frames=d.cases[names[i]].frames;$('seek').max=frames.length-1;
+ [...$('tabs').children].forEach((b,k)=>b.classList.toggle('active',k===i));
+ let k=frames.findIndex(a=>a.t>=t);show(k<0?frames.length-1:k)}
+function pause(){clearInterval(timer);timer=0;$('play').textContent='▶ 播放'}
+function play(){if(j===frames.length-1)show(0);let start=performance.now(),base=frames[j].t;
+ timer=setInterval(()=>{let time=base+(performance.now()-start)*parseInt($('speed').value)/1000;let i=j;while(i+1<frames.length&&frames[i+1].t<=time)i++;if(i!==j)show(i)},33);$('play').textContent='Ⅱ 暂停'}
+$('play').onclick=()=>timer?pause():play();$('start').onclick=()=>{pause();show(0)};
+$('prev').onclick=()=>{pause();show(j-1)};$('next').onclick=()=>{pause();show(j+1)};
+$('sand').onclick=()=>{select(idx,d.stages[d.sand.findIndex(x=>x>0)]?.start||0);play()};
+$('seek').oninput=e=>{pause();show(+e.target.value)};$('speed').onchange=()=>{if(timer){pause();play()}};
+$('profile').onclick=e=>{pos=Math.max(0,Math.min(xmax,(e.offsetX-42)*xmax/($('profile').clientWidth-66)));show(j)};
+$('csv').onclick=()=>{
+ let r=frames[j],rows=['x_m,mean_mm,fine_kg_m3,coarse_kg_m3,bed_m,fine_kg_m2,coarse_kg_m2,bridge_kg_wing'];
+ r.h.forEach((v,i)=>rows.push([(i+.5)*d.dx,r.width[i],r.c[0][i],r.c[1][i],v,r.b[0][i],r.b[1][i],r.a[i]].join(',')));
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='sand_'+idx+'_'+r.t+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+};
+window.onresize=()=>show(j);select(2,1200);
+</script></html>
