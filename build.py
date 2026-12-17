@@ -1,6 +1,7 @@
 """Compile Markdown into portable, offline HTML for GitHub Pages."""
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 from html import escape
 
 import markdown
@@ -33,6 +34,22 @@ def link_chapters(source: str) -> str:
     return re.sub(r"^(\d+)\. (.+)$", link, source, flags=re.M)
 
 
+def chapter_nav(slug: str) -> tuple[str, str]:
+    catalog = link_chapters((ROOT / "content/catalog.md").read_text(encoding="utf-8"))
+    chapters = re.findall(r"^(\d+)\. \[([^\]]+)\]\(([^)]+)\)", catalog, re.M)
+    for i, (number, _, url) in enumerate(chapters):
+        if url != f"{slug}.html":
+            continue
+        items = []
+        for j, prefix in [(i-1, "← 上一章"), (i+1, "下一章 →")]:
+            if 0 <= j < len(chapters):
+                _, title, target = chapters[j]
+                if not urlsplit(target).scheme:
+                    items.append(f'<a href="{escape(target)}">{prefix}<br>{escape(title)}</a>')
+        return f"第 {number} 章", '<div class="chapters">' + "".join(items) + "</div>"
+    return NAV.get(slug, "笔记"), ""
+
+
 def render(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
     if path.stem == "catalog":
@@ -56,10 +73,11 @@ def render(path: Path) -> None:
     nav = "".join(f'<a href="{key}.html" class="{"on" if key == path.stem else ""}">{name}</a>' for key, name in NAV.items())
     links = "".join(f'<a href="#{anchor}">{label}</a>' for anchor, label in re.findall(r'<h2 id="([^"]+)">([^<]+)</h2>', body))
     sidebar = f'<aside>本页内容{links}</aside>' if links and path.stem not in ("index", "catalog") else ""
+    chapter, pager = chapter_nav(path.stem)
     html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(title)} · Frac Notes</title><link rel="stylesheet" href="assets/katex.min.css"><link rel="stylesheet" href="style.css">
 <body class="{path.stem}"><header><div><a class="brand" href="index.html"><i></i> Frac Notes</a><nav>{nav}</nav></div></header>
-<main>{sidebar}<article><small>HYDRAULIC FRACTURING　 /　{NAV.get(path.stem,'笔记')}</small>{body}</article></main>
+<main>{sidebar}<article><small>HYDRAULIC FRACTURING　 /　{chapter}</small>{body}{pager}</article></main>
 <footer>水力压裂模拟笔记　·　<a href="catalog.html">全部章节</a></footer>
 <script src="assets/katex.min.js"></script><script src="assets/auto-render.min.js"></script><script src="site.js"></script></body></html>"""
     (OUT / (path.stem + ".html")).write_text(html, encoding="utf-8")

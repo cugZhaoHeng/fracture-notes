@@ -74,4 +74,4 @@ print(w0 * 1000, w * 1000, pi * w0 / 4 * 1000)
 
 依次得到中心全宽 2.500 mm、离中心 5 m 处全宽 2.165 mm、平均宽度 1.9635 mm。[完整 Python 示例](assets/lesson_01_width.py)还用 10001 个采样点对截面数值积分，运行需 NumPy 和 Matplotlib。
 
-[下一课 · 缝宽如何影响流量 →](flow.html)
+[入门第二课 · 缝宽如何影响流量 →](flow.html)
