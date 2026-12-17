@@ -29,3 +29,9 @@ python build.py
 [GitHub Pages 官方设置指南](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 示例为教学推导，不包含现场数据或商业求解器源码。
+
+## 复算与绘图
+
+章节页的两个下载按钮分别提供绘图脚本和独立算例。建议使用 Python 3.10，安装 NumPy 和 Matplotlib 3.6 或以上版本，配置微软雅黑或 Noto Sans CJK SC 等中文字体。图中的数值对应绘图脚本，算例可能采用另一组输入。浮点数末位会随环境变化。
+
+仅在本地审阅过代码后运行 `python render_lessons.py --start 8 --end 8` 重绘第 8 章，省略参数会重绘全部 45 张图。脚本会执行 Markdown 中带有 `<!--plot:08-->` 这类编号的 Python 代码块。修改图形时把生成的 PNG 和 Markdown 一起提交。常规文字更新只需提交 Markdown，发布流程不执行正文中的 Python。
