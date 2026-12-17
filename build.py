@@ -21,8 +21,24 @@ FIG = """<figure><div class="fighead">PKN　/　定高裂缝截面 <span>H = 20 
 <label>净压力 <output></output><input aria-label="净压力，兆帕" type="range" min="0" max="4" step=".1" value="2"></label></figure>"""
 
 
+def link_chapters(source: str) -> str:
+    """Link numbered lessons without changing the author's Markdown."""
+    def link(match: re.Match) -> str:
+        number, label = match.groups()
+        slug = f"chapter-{int(number):02d}"
+        if label.startswith("[") or not (ROOT / "content" / f"{slug}.md").is_file():
+            return match.group()
+        return f"{number}. [{label}]({slug}.html)"
+
+    return re.sub(r"^(\d+)\. (.+)$", link, source, flags=re.M)
+
+
 def render(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
+    if path.stem == "catalog":
+        source = link_chapters(source)
+    if not source.startswith("# "):
+        raise ValueError(f"{path.name} 第一行应为 # 标题")
     title = source.splitlines()[0][2:]
     expressions = []
 
@@ -39,7 +55,7 @@ def render(path: Path) -> None:
     body = body.replace("<!--diagram-->", FIG).replace("<!--search-->", '<input id="search" type="search" placeholder="搜索章节，如 PKN、滤失、应力阴影" aria-label="搜索章节"><span id="count" aria-live="polite"></span>')
     nav = "".join(f'<a href="{key}.html" class="{"on" if key == path.stem else ""}">{name}</a>' for key, name in NAV.items())
     links = "".join(f'<a href="#{anchor}">{label}</a>' for anchor, label in re.findall(r'<h2 id="([^"]+)">([^<]+)</h2>', body))
-    sidebar = f'<aside>本页内容{links}</aside>' if path.stem in ("flow","width") else ""
+    sidebar = f'<aside>本页内容{links}</aside>' if links and path.stem not in ("index", "catalog") else ""
     html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(title)} · Frac Notes</title><link rel="stylesheet" href="assets/katex.min.css"><link rel="stylesheet" href="style.css">
 <body class="{path.stem}"><header><div><a class="brand" href="index.html"><i></i> Frac Notes</a><nav>{nav}</nav></div></header>
@@ -49,6 +65,10 @@ def render(path: Path) -> None:
     (OUT / (path.stem + ".html")).write_text(html, encoding="utf-8")
 
 
-for page in (ROOT / "content").glob("*.md"):
-    render(page)
+if __name__ == "__main__":
+    for name in NAV:
+        if not (ROOT / "content" / f"{name}.md").is_file():
+            raise FileNotFoundError(f"缺少导航页面 content/{name}.md")
+    for page in (ROOT / "content").glob("*.md"):
+        render(page)
 
